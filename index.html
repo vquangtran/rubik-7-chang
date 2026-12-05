@@ -1118,7 +1118,7 @@ var Core = (function () {
   function pkey() { return KEY + ':' + profile.id; }
   function savePlist() {
     if (!plist.some(function (p) { return p.id === profile.id; })) plist.push({ id: profile.id, name: profile.name });
-    plist.forEach(function (p) { if (p.id === profile.id) p.name = profile.name; });
+    plist.forEach(function (p) { if (p.id === profile.id) { p.name = profile.name; if (profile.link) p.link = profile.link; } });
     try { localStorage.setItem(PKEY, JSON.stringify(profile)); localStorage.setItem(PLKEY, JSON.stringify(plist)); } catch (e) { }
   }
   function loadProfile() {
@@ -1128,13 +1128,37 @@ var Core = (function () {
       // tiến độ cũ của máy này (trước khi có người học) chuyển sang người học đầu tiên của máy
       try { var old = localStorage.getItem(KEY); if (old) { localStorage.setItem(pkey(), old); localStorage.removeItem(KEY); } var oldR = localStorage.getItem('rubik7-resume-v1'); if (oldR) { localStorage.setItem('rubik7-resume-v1:' + profile.id, oldR); localStorage.removeItem('rubik7-resume-v1'); } } catch (e) { }
     }
+    var lk = urlLink();
+    if (lk && profile.link !== lk) {
+      try { if (localStorage.getItem(pkey())) savePlist(); } catch (e) { }
+      var hit = plist.filter(function (p) { return p.link === lk; })[0];
+      profile = hit ? { id: hit.id, name: hit.name || '', link: lk } : { id: rid(), name: '', link: lk };
+    }
     savePlist();
+  }
+  // ---- link riêng cho từng người học (Firebase) ----
+  function urlLink() { try { var v = new URLSearchParams(location.search).get('hoc'); return v && /^[A-Za-z0-9_-]{20,64}$/.test(v) ? v : null; } catch (e) { return null; } }
+  function newLink() {
+    var a = new Uint8Array(24), c = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_', o = '';
+    try { crypto.getRandomValues(a); } catch (e) { for (var i = 0; i < a.length; i++) a[i] = Math.random() * 256; }
+    for (var j = 0; j < a.length; j++) o += c[a[j] & 63];
+    return o;
+  }
+  function linkURL(lk) { return location.origin + location.pathname + '?hoc=' + lk; }
+  function showLinkInBar() {
+    if (!cloudDb) return;
+    try { history.replaceState(null, '', profile.link ? linkURL(profile.link) : location.pathname); } catch (e) { }
+  }
+  function makeLink() {
+    if (!cloudDb) return;
+    profile.link = newLink(); savePlist(); bindCloud(); renderHome();
+    toastHome('Đã tạo link riêng cho ' + (profile.name || 'người học này'));
   }
   function loadLocal() { prog = fresh(); try { var raw = localStorage.getItem(pkey()); if (raw) adopt(JSON.parse(raw)); } catch (e) { } if (prog.name && !profile.name) profile.name = prog.name; }
   function switchProfile(p) {
     clearTimeout(resumeTimer); try { localStorage.setItem(rk(), JSON.stringify({ r: RES_, last: null })); } catch (e) { }
     cloudRef = null; cloudDirty = false; clearTimeout(cloudTimer);
-    profile = { id: p.id, name: p.name || '' }; savePlist();
+    profile = { id: p.id, name: p.name || '', link: p.link || null }; savePlist();
     loadLocal(); RES_ = {}; LAST = null; loadResume(); LAST = null; GOALS = {}; bindCloud(); renderHome();
   }
   function addProfile() {
@@ -1178,12 +1202,12 @@ var Core = (function () {
       if (snap.exists) takeRemote(snap.data());
       return ref.set(JSON.parse(JSON.stringify(prog)));
     }).then(function () { cloudBusy = false; if (cloudDirty) pushCloud(); },
-      function (e) { cloudBusy = false; if (e && (e.code === 'invalid_argument' || e.code === 'revoked' || e.code === 'not_granted')) cloudRef = null; });
+      function (e) { cloudBusy = false; if (e && (e.code === 'permission-denied' || e.code === 'invalid-argument')) cloudRef = null; });
   }
-  // mỗi người học một bản lưu riêng trong tài khoản; máy khác chỉ thấy khi chọn đúng người học đó
+  // người học có link riêng thì tiến độ lưu ở Firestore: hoc/<link>. Ai có link thì mở được, không cần đăng nhập.
   function bindCloud() {
-    cloudRef = null; if (!cloudDb || !lsOK) return;
-    var pid = profile.id, ref = cloudDb.doc('data/users/' + cloudUid + '/p_' + pid);
+    cloudRef = null; showLinkInBar(); if (!cloudDb || !lsOK || !profile.link) return;
+    var pid = profile.id, ref = cloudDb.doc('hoc/' + profile.link);
     ref.get().then(function (snap) {
       if (profile.id !== pid) return;
       if (snap.exists) takeRemote(snap.data());
@@ -1191,19 +1215,28 @@ var Core = (function () {
       if (prog.t) { cloudDirty = true; pushCloud(); }
     }).catch(function () { });
   }
-  function listCloud() {
-    if (!cloudDb) return;
-    cloudDb.collection('data/users/' + cloudUid).get().then(function (q) {
-      q.docs.forEach(function (d) {
-        if (d.id.indexOf('p_') !== 0) return;
-        var id = d.id.slice(2), nm = String((d.data() || {}).name || '').slice(0, 24), e = plist.filter(function (p) { return p.id === id; })[0];
-        if (e) { if (nm && id !== profile.id) e.name = nm; } else plist.push({ id: id, name: nm });
+  // quay lại thẻ thì lấy tiến độ mới nhất (có thể con vừa học trên máy khác)
+  function pullCloud() {
+    var ref = cloudRef; if (!ref || cloudBusy) return;
+    ref.get().then(function (snap) { if (ref === cloudRef && snap.exists) takeRemote(snap.data()); }).catch(function () { });
+  }
+  // Chỉ bật khi trang chạy trên Firebase Hosting: cấu hình lấy từ /__/firebase/init.json, không cần sửa code.
+  var FB_VER = '10.12.2';
+  function loadJS(src) { return new Promise(function (ok, no) { var t = document.createElement('script'); t.src = src; t.onload = ok; t.onerror = no; document.head.appendChild(t); }); }
+  function initCloud() {
+    if (!/^https?:$/.test(location.protocol) || !window.fetch || !window.Promise) return;
+    fetch('/__/firebase/init.json').then(function (r) { if (!r.ok) throw 0; return r.json(); }).then(function (cfg) {
+      if (!cfg || !cfg.projectId) throw 0;
+      var base = 'https://www.gstatic.com/firebasejs/' + FB_VER + '/';
+      return loadJS(base + 'firebase-app-compat.js').then(function () { return loadJS(base + 'firebase-firestore-compat.js'); }).then(function () {
+        firebase.initializeApp(cfg);
+        cloudDb = firebase.firestore();
+        if (/^(localhost|127\.0\.0\.1)$/.test(location.hostname)) cloudDb.useEmulator(location.hostname, 8080);
+        bindCloud(); renderHome();
+        document.addEventListener('visibilitychange', function () { if (!document.hidden) pullCloud(); });
       });
-      savePlist(); if (S.view === 'home') renderHome();
     }).catch(function () { });
   }
-  // Tiến độ chỉ lưu trên từng máy. Trang không dùng dữ liệu tài khoản, nên người xem không bị hỏi đăng nhập.
-  function initCloud() { }
   // ---- khối đang làm dở: lưu lại để đổi thẻ, tải lại trang hay trang được cập nhật cũng không mất ----
   var RKEY = 'rubik7-resume-v1', RES_ = {}, LAST = null, resumeTimer = null;
   function rk() { return RKEY + ':' + profile.id; }
@@ -2368,6 +2401,23 @@ var Core = (function () {
     inp.addEventListener('keydown', function (ev) { if (ev.key === 'Enter') { ev.preventDefault(); sv.click(); } });
     wr.appendChild(inp); wr.appendChild(sv); who.appendChild(wr);
     who.appendChild(el('p', 'tip', 'Mỗi người học có tiến độ riêng.'));
+    if (cloudDb && profile.link) {
+      who.appendChild(el('p', 'sub', 'Link riêng của ' + (profile.name || 'người học này')));
+      var lr = el('div', 'btns'), li = el('input', 'winp'); li.type = 'text'; li.readOnly = true; li.value = linkURL(profile.link); li.setAttribute('aria-label', 'Link riêng');
+      li.addEventListener('focus', function () { li.select(); });
+      lr.appendChild(li);
+      lr.appendChild(btn('Chép link', '', function () {
+        var u = linkURL(profile.link);
+        var done = function () { toastHome('Đã chép link'); };
+        if (navigator.clipboard && navigator.clipboard.writeText) navigator.clipboard.writeText(u).then(done, function () { li.select(); });
+        else { li.select(); try { document.execCommand('copy'); done(); } catch (e) { } }
+      }));
+      who.appendChild(lr);
+      who.appendChild(el('p', 'tip', 'Mở link này trên máy nào cũng học tiếp được. Giữ kín như mật khẩu.'));
+    } else if (cloudDb) {
+      var mr = el('div', 'btns'); mr.appendChild(btn('Tạo link riêng', '', makeLink)); who.appendChild(mr);
+      who.appendChild(el('p', 'tip', 'Có link riêng thì học trên điện thoại, máy tính bảng hay máy tính đều tiếp tục được.'));
+    }
     var others = plist.filter(function (p) { return p.id !== profile.id; });
     if (others.length) {
       who.appendChild(el('p', 'sub', 'Đổi sang người học khác'));

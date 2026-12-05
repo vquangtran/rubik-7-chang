@@ -12,9 +12,52 @@ python3 -m http.server 8000
 
 rồi vào http://localhost:8000.
 
+## Đưa lên Firebase (link riêng cho từng người học, không cần đăng nhập)
+
+Trên Firebase Hosting, mỗi người học bấm **Người học → Tạo link riêng** sẽ có một link dạng
+`https://<tên-dự-án>.web.app/?hoc=<mã 24 ký tự>`. Mở link đó trên máy nào cũng học tiếp được; tiến độ lưu ở Firestore (`hoc/<mã>`).
+Không cần tài khoản Claude hay Google. Ai có link thì xem và ghi được tiến độ của đúng người học đó, nên giữ link kín như mật khẩu.
+Mở trang không có `?hoc=` thì vẫn chạy như cũ: tiến độ chỉ lưu trên máy đó.
+
+Làm một lần:
+
+1. Vào https://console.firebase.google.com, tạo dự án (gói Spark miễn phí là đủ).
+2. Trong dự án: **Build → Firestore Database → Create database** (chọn vùng gần, ví dụ `asia-southeast1`, chế độ production).
+3. Trên máy tính: cài Firebase CLI, đăng nhập, chọn dự án vừa tạo:
+
+```bash
+npm install -g firebase-tools
+```
+
+```bash
+firebase login
+```
+
+```bash
+firebase use --add
+```
+
+4. Đưa trang và luật Firestore lên:
+
+```bash
+firebase deploy --only hosting,firestore:rules
+```
+
+Trang tự lấy cấu hình Firebase từ `/__/firebase/init.json` của Hosting, không phải sửa code.
+Luật trong `firestore.rules` chỉ cho đọc/ghi từng bản ghi theo mã trong link; không cho liệt kê hay xóa, nên không dò được link của người khác.
+
+Thử trên máy trước khi đưa lên:
+
+```bash
+firebase emulators:start --only hosting,firestore --project demo-rubik
+```
+
+rồi vào http://127.0.0.1:5000 (trang tự nối với Firestore giả lập khi chạy ở localhost).
+
 ## Cấu trúc
 
 - `index.html` — toàn bộ ứng dụng (bản gốc từ artifact).
+- `firebase.json`, `firestore.rules` — cấu hình Firebase Hosting và luật Firestore cho link riêng.
 
 ## Cách chơi
 

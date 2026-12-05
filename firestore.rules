@@ -1,0 +1,18 @@
+rules_version = '2';
+// Mỗi người học có một link riêng: /?hoc=<mã 24 ký tự>. Tiến độ lưu ở hoc/<mã>.
+// Không cần đăng nhập: ai có link thì đọc/ghi được đúng một bản ghi đó.
+// Không cho liệt kê hay xóa, nên không ai dò ra được link của người khác.
+service cloud.firestore {
+  match /databases/{database}/documents {
+    match /hoc/{key} {
+      allow get: if key.matches('^[A-Za-z0-9_-]{20,64}$');
+      allow create, update: if key.matches('^[A-Za-z0-9_-]{20,64}$')
+        && request.resource.data.keys().hasOnly(['intro', 'st', 'exam', 'rev', 'all', 't', 'z', 'name', 'n'])
+        && (!('name' in request.resource.data) || request.resource.data.name is string && request.resource.data.name.size() <= 24);
+      allow list, delete: if false;
+    }
+    match /{document=**} {
+      allow read, write: if false;
+    }
+  }
+}
