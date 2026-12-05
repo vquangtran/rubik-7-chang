@@ -1220,12 +1220,15 @@ var Core = (function () {
     var ref = cloudRef; if (!ref || cloudBusy) return;
     ref.get().then(function (snap) { if (ref === cloudRef && snap.exists) takeRemote(snap.data()); }).catch(function () { });
   }
-  // Chỉ bật khi trang chạy trên Firebase Hosting: cấu hình lấy từ /__/firebase/init.json, không cần sửa code.
+  // Cấu hình Firebase (Project settings → Your apps → Web app → firebaseConfig). Không phải mật khẩu: ai mở trang cũng thấy.
+  // Để trống projectId thì trang thử lấy cấu hình từ /__/firebase/init.json (khi chạy trên Firebase Hosting).
+  var FB_CONFIG = { apiKey: '', authDomain: '', projectId: '', storageBucket: '', messagingSenderId: '', appId: '' };
   var FB_VER = '10.12.2';
   function loadJS(src) { return new Promise(function (ok, no) { var t = document.createElement('script'); t.src = src; t.onload = ok; t.onerror = no; document.head.appendChild(t); }); }
   function initCloud() {
     if (!/^https?:$/.test(location.protocol) || !window.fetch || !window.Promise) return;
-    fetch('/__/firebase/init.json').then(function (r) { if (!r.ok) throw 0; return r.json(); }).then(function (cfg) {
+    var getCfg = FB_CONFIG.projectId ? Promise.resolve(FB_CONFIG) : fetch('/__/firebase/init.json').then(function (r) { if (!r.ok) throw 0; return r.json(); });
+    getCfg.then(function (cfg) {
       if (!cfg || !cfg.projectId) throw 0;
       var base = 'https://www.gstatic.com/firebasejs/' + FB_VER + '/';
       return loadJS(base + 'firebase-app-compat.js').then(function () { return loadJS(base + 'firebase-firestore-compat.js'); }).then(function () {
